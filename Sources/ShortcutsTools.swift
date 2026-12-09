@@ -5,13 +5,13 @@ import Foundation
 
 let shortcutTools: [Tool] = [
     Tool(app: "shortcuts", name: "shortcuts_list",
-         description: "List the user's Shortcuts by name.",
+         description: "List the user's Shortcuts by name. Only names are visible, not what a Shortcut does or who it messages.",
          properties: [:], required: [], kind: .read) { _ in
         try runProcess("/usr/bin/shortcuts", ["list"]).components(separatedBy: "\n").filter { !$0.isEmpty }
     },
 
     Tool(app: "shortcuts", name: "shortcuts_run",
-         description: "Run a Shortcut by exact name, with optional text input. Returns its text output.",
+         description: "Run a Shortcut by exact name, with optional text input. Returns its text output. Its contents and any message recipients can't be seen from here, so to text the user use notify with imessage=true instead.",
          properties: ["name": prop("string"), "input": prop("string", "text passed as Shortcut input")],
          required: ["name"], kind: .destructive) { a in
         let name = try a.req("name")

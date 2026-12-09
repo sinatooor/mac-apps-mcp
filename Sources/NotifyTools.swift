@@ -28,16 +28,25 @@ on run argv
 end run
 """
 
-let asIMessage = """
+/// Sends item 2 to handle item 1. item 3 = "iMessage" or "SMS" (SMS needs iPhone Text Message Forwarding).
+let asMessage = """
 on run argv
     tell application "Messages"
-        set svc to 1st account whose service type = iMessage
+        if (item 3 of argv) is "SMS" then
+            set svc to 1st account whose service type = SMS
+        else
+            set svc to 1st account whose service type = iMessage
+        end if
         set target to participant (item 1 of argv) of svc
         send (item 2 of argv) to target
     end tell
     return "ok"
 end run
 """
+
+/// Where a message to self goes, for tool descriptions and results.
+let selfTargetText: String = selfHandle.map { "the user's own number \($0) (set with --self-handle)" }
+    ?? "nobody yet: --self-handle is not set in the config, so imessage=true fails"
 
 /// Finds the "Claude alerts" reminder list, creating it in the default account if needed.
 func alertList() throws -> EKCalendar {
@@ -57,13 +66,13 @@ func alertList() throws -> EKCalendar {
 
 let notifyTools: [Tool] = [
     Tool(app: "notify", name: "notify",
-         description: "Notify the user (only the user). Mac banner always; phone=true adds a reminder alert in 'Claude alerts' (iPhone/Watch); imessage=true sends an iMessage to the user's own number.",
+         description: "Notify the user (only the user). Mac banner always; phone=true adds a reminder alert in 'Claude alerts' (iPhone/Watch); imessage=true texts \(selfTargetText) by iMessage, falling back to SMS if iMessage fails. This is the way to text the user; it can't message anyone else.",
          properties: [
             "title": prop("string"),
             "message": prop("string"),
             "sound": prop("boolean", "default true"),
             "phone": prop("boolean", "iPhone alert via Reminders, default false"),
-            "imessage": prop("boolean", "iMessage to self, default false"),
+            "imessage": prop("boolean", "text to \(selfTargetText); default false"),
          ], required: ["title", "message"], kind: .write) { a in
         let title = try a.req("title")
         let message = try a.req("message")
@@ -92,11 +101,23 @@ let notifyTools: [Tool] = [
             guard let handle = selfHandle else {
                 throw ToolError("iMessage needs your own number or Apple ID: add \"--self-handle\", \"<it>\" to args in the Claude config.")
             }
-            _ = try appleScript(asIMessage, [handle, "\(title): \(message)"])
+            let text = "\(title): \(message)"
+            result["message_to"] = handle
+            do {
+                _ = try appleScript(asMessage, [handle, text, "iMessage"])
+                result["message_via"] = "iMessage"
+            } catch {
+                do {
+                    _ = try appleScript(asMessage, [handle, text, "SMS"])
+                    result["message_via"] = "SMS"
+                } catch let smsError {
+                    throw ToolError("Could not text \(handle). iMessage: \(error.localizedDescription) SMS: \(smsError.localizedDescription)")
+                }
+            }
             result["imessage"] = true
         }
 
-        audit("notify", "\(title) | phone=\(a.bool("phone") == true) imessage=\(a.bool("imessage") == true)")
+        audit("notify", "\(title) | phone=\(a.bool("phone") == true) text_to=\(result["message_to"] as? String ?? "-") via=\(result["message_via"] as? String ?? "-")")
         return result
     },
 ]

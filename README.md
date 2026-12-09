@@ -70,7 +70,7 @@ Add it to the Claude desktop app: Settings → Developer → **Edit Config**.
 }
 ```
 
-- `--self-handle` is your own phone number or Apple ID, used for iMessage notifications. It's optional.
+- `--self-handle` is your own phone number or Apple ID, used when `notify` texts you. It's optional. The `notify` tool's description names this handle, and each send returns `message_to` and `message_via` (iMessage, or SMS as a fallback, which needs Text Message Forwarding on your iPhone). `./mac-apps-mcp --test` prints where texts go.
 - `--apps calendar,reminders,mail` exposes only some apps. It's also optional.
 
 Quit Claude (Cmd+Q) and reopen it. The first time each app is used, macOS asks once for permission: Calendars, Reminders and Contacts, plus Automation for Mail, Notes and Messages.

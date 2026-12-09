@@ -39,6 +39,7 @@ func callTool(_ name: String, _ args: [String: Any]) -> [String: Any] {
 
 if CommandLine.arguments.contains("--test") {
     print("mac-apps-mcp: \(tools.count) tools for \(apps.sorted().joined(separator: ", "))\n")
+    print("Texts to self go to: \(selfTargetText)\n")
     let checks: [(String, String, [String: Any])] = [
         ("calendar", "calendar_list", [:]),
         ("reminders", "reminders_lists", [:]),
