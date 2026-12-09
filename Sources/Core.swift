@@ -85,8 +85,19 @@ struct Args {
         return nil
     }
 
+    /// A list argument as received: a real JSON array, or text holding one ("[1440, 60]"),
+    /// since some clients send arrays as strings.
+    func array(_ k: String) -> [Any]? {
+        if let a = d[k] as? [Any] { return a }
+        if let s = str(k)?.trimmingCharacters(in: .whitespaces), s.hasPrefix("["),
+           let data = s.data(using: .utf8), let a = (try? JSONSerialization.jsonObject(with: data)) as? [Any] {
+            return a
+        }
+        return nil
+    }
+
     func list(_ k: String) -> [String] {
-        if let a = d[k] as? [Any] {
+        if let a = array(k) {
             return a.compactMap { $0 as? String }.filter { !$0.isEmpty }
         }
         if let s = str(k) {

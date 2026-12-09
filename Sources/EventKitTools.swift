@@ -77,7 +77,7 @@ let alertProps: [String: Any] = [
 func requestedAlarms(_ a: Args) throws -> [EKAlarm]? {
     guard a.has("alerts") || a.has("alert_at") || a.has("alert_minutes") else { return nil }
     var minutes: [Int] = []
-    if let arr = a.d["alerts"] as? [Any] {
+    if let arr = a.array("alerts") {
         minutes += arr.compactMap { ($0 as? NSNumber)?.intValue ?? Int(($0 as? String) ?? "") }
     } else if let one = a.int("alerts") {
         minutes.append(one)
