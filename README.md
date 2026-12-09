@@ -70,6 +70,9 @@ Add it to the Claude desktop app: Settings → Developer → **Edit Config**.
 }
 ```
 
+- `--default-calendar <name>` and `--default-list <name>` (optional) pick where new events and reminders go when a call doesn't name one; otherwise the system defaults. The tool descriptions name them, and `--test` prints them.
+- Events take any number of alerts: `alerts` (minutes before, e.g. `[1440, 60]`) and `alert_at` (fixed times). On `calendar_update_event` they replace the event's alerts.
+- `notify` with `send_at` schedules a phone alert in "Claude alerts" for later; it rings through iCloud even if the Mac is asleep.
 - `--self-handle` is your own phone number or Apple ID, used when `notify` texts you. It's optional. The `notify` tool's description names this handle, and each send returns `message_to` and `message_via` (iMessage, or SMS as a fallback, which needs Text Message Forwarding on your iPhone). `./mac-apps-mcp --test` prints where texts go.
 - `--apps calendar,reminders,mail` exposes only some apps. It's also optional.
 

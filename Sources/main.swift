@@ -39,7 +39,8 @@ func callTool(_ name: String, _ args: [String: Any]) -> [String: Any] {
 
 if CommandLine.arguments.contains("--test") {
     print("mac-apps-mcp: \(tools.count) tools for \(apps.sorted().joined(separator: ", "))\n")
-    print("Texts to self go to: \(selfTargetText)\n")
+    print("Texts to self go to: \(selfTargetText)")
+    print("New events go to: \(defaultCalendarText); new reminders to: \(defaultListText)\n")
     let checks: [(String, String, [String: Any])] = [
         ("calendar", "calendar_list", [:]),
         ("reminders", "reminders_lists", [:]),
@@ -79,7 +80,7 @@ while let line = readLine(strippingNewline: true) {
         reply["result"] = [
             "protocolVersion": (params["protocolVersion"] as? String) ?? "2025-06-18",
             "capabilities": ["tools": [String: Any]()],
-            "serverInfo": ["name": "mac-apps", "version": "1.0.0"],
+            "serverInfo": ["name": "mac-apps", "version": "1.1.0"],
         ] as [String: Any]
     case "ping":
         reply["result"] = [String: Any]()

@@ -39,6 +39,66 @@ func ensureEventKitAccess(_ type: EKEntityType) throws {
     if type == .event { eventAccessOK = true } else { reminderAccessOK = true }
 }
 
+// MARK: - Defaults and alerts
+
+/// Value after a command-line flag, e.g. `--default-calendar Privat`.
+func cliArg(_ flag: String) -> String? {
+    let args = CommandLine.arguments
+    if let i = args.firstIndex(of: flag), i + 1 < args.count { return args[i + 1] }
+    return nil
+}
+
+/// Calendar / reminder list used when a call doesn't name one. Set with
+/// `--default-calendar` and `--default-list`; otherwise the system default.
+let defaultCalendarName = cliArg("--default-calendar")
+let defaultListName = cliArg("--default-list")
+let defaultCalendarText = defaultCalendarName.map { "'\($0)' (set with --default-calendar)" } ?? "the system default calendar"
+let defaultListText = defaultListName.map { "'\($0)' (set with --default-list)" } ?? "the system default list"
+
+func defaultEventCalendar() throws -> EKCalendar {
+    if let n = defaultCalendarName { return try findCalendar(n, .event) }
+    guard let c = ekStore.defaultCalendarForNewEvents else { throw ToolError("No default calendar; pass calendar.") }
+    return c
+}
+
+func defaultReminderList() throws -> EKCalendar {
+    if let n = defaultListName { return try findCalendar(n, .reminder) }
+    guard let c = ekStore.defaultCalendarForNewReminders() else { throw ToolError("No default reminder list; pass list.") }
+    return c
+}
+
+let alertProps: [String: Any] = [
+    "alerts": ["type": "array", "items": ["type": "integer"],
+               "description": "minutes before start, one alert each, e.g. [1440, 60]"] as [String: Any],
+    "alert_at": listProp("alerts at fixed times, YYYY-MM-DDTHH:mm, e.g. the evening before"),
+]
+
+/// Alarms from `alerts`, `alert_at` and the older single `alert_minutes`. nil if none of them was passed.
+func requestedAlarms(_ a: Args) throws -> [EKAlarm]? {
+    guard a.has("alerts") || a.has("alert_at") || a.has("alert_minutes") else { return nil }
+    var minutes: [Int] = []
+    if let arr = a.d["alerts"] as? [Any] {
+        minutes += arr.compactMap { ($0 as? NSNumber)?.intValue ?? Int(($0 as? String) ?? "") }
+    } else if let one = a.int("alerts") {
+        minutes.append(one)
+    }
+    if let m = a.int("alert_minutes") { minutes.append(m) }
+    var alarms = Set(minutes).sorted(by: >).map { EKAlarm(relativeOffset: TimeInterval(-$0 * 60)) }
+    for raw in a.list("alert_at") {
+        guard let d = parseDate(raw), !isDateOnly(raw) else { throw ToolError("Invalid alert_at: \(raw). Use YYYY-MM-DDTHH:mm") }
+        alarms.append(EKAlarm(absoluteDate: d))
+    }
+    return alarms
+}
+
+func alarmList(_ ev: EKEvent) -> [String] {
+    (ev.alarms ?? []).map { al in
+        if let d = al.absoluteDate { return "at \(outFmt.string(from: d))" }
+        let m = Int(-al.relativeOffset / 60)
+        return m % 1440 == 0 && m > 0 ? "\(m / 1440)d before" : m % 60 == 0 && m > 0 ? "\(m / 60)h before" : "\(m)m before"
+    }
+}
+
 func calType(_ t: EKCalendarType) -> String {
     switch t {
     case .local: return "local"
@@ -79,6 +139,8 @@ func eventDict(_ ev: EKEvent) -> [String: Any] {
     if let loc = ev.location, !loc.isEmpty { item["location"] = loc }
     if ev.hasRecurrenceRules { item["recurring"] = true }
     if let att = ev.attendees, !att.isEmpty { item["attendees"] = att.count }
+    let alerts = alarmList(ev)
+    if !alerts.isEmpty { item["alerts"] = alerts }
     return item
 }
 
@@ -184,17 +246,17 @@ let calendarTools: [Tool] = [
     },
 
     Tool(app: "calendar", name: "calendar_create_event",
-         description: "Create an event. Default calendar if none given.",
-         properties: [
+         description: "Create an event. Without calendar it goes in \(defaultCalendarText). Any number of alerts: alerts (minutes before) and alert_at (fixed times).",
+         properties: ([
             "title": prop("string"),
             "start": prop("string", "YYYY-MM-DDTHH:mm, or YYYY-MM-DD for all-day"),
             "end": prop("string", "default start + 1h (all-day: + 1 day)"),
-            "calendar": prop("string"),
+            "calendar": prop("string", "default: \(defaultCalendarText)"),
             "location": prop("string"),
             "notes": prop("string"),
             "url": prop("string"),
-            "alert_minutes": prop("integer", "alert N minutes before"),
-         ], required: ["title", "start"], kind: .write) { a in
+            "alert_minutes": prop("integer", "one alert N minutes before (older form of alerts)"),
+         ] as [String: Any]).merging(alertProps) { x, _ in x }, required: ["title", "start"], kind: .write) { a in
         try ensureEventKitAccess(.event)
         guard let start = try a.date("start") else { throw ToolError("start required") }
         let allDay = isDateOnly(a.str("start"))
@@ -204,29 +266,27 @@ let calendarTools: [Tool] = [
         ev.startDate = start
         ev.endDate = try a.date("end") ?? start.addingTimeInterval(allDay ? 86400 : 3600)
         if ev.endDate < ev.startDate { throw ToolError("end is before start") }
-        if let c = a.str("calendar") { ev.calendar = try findCalendar(c, .event) }
-        else if let def = ekStore.defaultCalendarForNewEvents { ev.calendar = def }
-        else { throw ToolError("No default calendar; pass calendar.") }
+        ev.calendar = try a.str("calendar").map { try findCalendar($0, .event) } ?? defaultEventCalendar()
         try writableCheck(ev.calendar)
         if let l = a.str("location") { ev.location = l }
         if let n = a.str("notes") { ev.notes = n }
         if let u = a.str("url") { ev.url = URL(string: u) }
-        if let m = a.int("alert_minutes") { ev.addAlarm(EKAlarm(relativeOffset: TimeInterval(-m * 60))) }
+        try requestedAlarms(a)?.forEach { ev.addAlarm($0) }
         try ekStore.save(ev, span: .thisEvent, commit: true)
         audit("calendar_create_event", "\(ev.title ?? "") | \(outFmt.string(from: ev.startDate)) | \(ev.calendar.title)")
         return ["created": eventDict(ev)]
     },
 
     Tool(app: "calendar", name: "calendar_update_event",
-         description: "Edit an event you own. For one occurrence of a recurring event pass occurrence_start.",
-         properties: [
+         description: "Edit an event you own. For one occurrence of a recurring event pass occurrence_start. Passing alerts and/or alert_at replaces all its alerts; alerts: [] removes them.",
+         properties: ([
             "id": prop("string"),
             "occurrence_start": prop("string", "start of the occurrence to edit"),
             "span": prop("string", "this (default) or future"),
             "title": prop("string"), "start": prop("string"), "end": prop("string"),
             "location": prop("string"), "notes": prop("string"),
             "calendar": prop("string", "move to this calendar"),
-         ], required: ["id"], kind: .write) { a in
+         ] as [String: Any]).merging(alertProps) { x, _ in x }, required: ["id"], kind: .write) { a in
         try ensureEventKitAccess(.event)
         let ev = try findEvent(a)
         try writableCheck(ev.calendar)
@@ -248,6 +308,10 @@ let calendarTools: [Tool] = [
             let target = try findCalendar(c, .event)
             try writableCheck(target)
             ev.calendar = target
+        }
+        if let alarms = try requestedAlarms(a) {
+            ev.alarms?.forEach { ev.removeAlarm($0) }   // removes the old alerts, not the event
+            alarms.forEach { ev.addAlarm($0) }
         }
         let span: EKSpan = a.str("span") == "future" ? .futureEvents : .thisEvent
         try ekStore.save(ev, span: span, commit: true)
@@ -330,17 +394,15 @@ let reminderTools: [Tool] = [
     },
 
     Tool(app: "reminders", name: "reminders_create",
-         description: "Create a reminder. due: YYYY-MM-DD or YYYY-MM-DDTHH:mm (time adds an alert).",
+         description: "Create a reminder. Without list it goes in \(defaultListText). due: YYYY-MM-DD or YYYY-MM-DDTHH:mm (time adds an alert).",
          properties: [
-            "title": prop("string"), "list": prop("string"), "due": prop("string"),
+            "title": prop("string"), "list": prop("string", "default: \(defaultListText)"), "due": prop("string"),
             "notes": prop("string"), "priority": prop("integer", "1 high, 5 medium, 9 low"),
          ], required: ["title"], kind: .write) { a in
         try ensureEventKitAccess(.reminder)
         let r = EKReminder(eventStore: ekStore)
         r.title = try a.req("title")
-        if let l = a.str("list") { r.calendar = try findCalendar(l, .reminder) }
-        else if let def = ekStore.defaultCalendarForNewReminders() { r.calendar = def }
-        else { throw ToolError("No default reminder list; pass list.") }
+        r.calendar = try a.str("list").map { try findCalendar($0, .reminder) } ?? defaultReminderList()
         try writableCheck(r.calendar)
         if let d = a.str("due") { try setDue(r, d) }
         if let n = a.str("notes") { r.notes = n }

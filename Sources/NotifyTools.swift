@@ -66,17 +66,33 @@ func alertList() throws -> EKCalendar {
 
 let notifyTools: [Tool] = [
     Tool(app: "notify", name: "notify",
-         description: "Notify the user (only the user). Mac banner always; phone=true adds a reminder alert in 'Claude alerts' (iPhone/Watch); imessage=true texts \(selfTargetText) by iMessage, falling back to SMS if iMessage fails. This is the way to text the user; it can't message anyone else.",
+         description: "Notify the user (only the user). Mac banner always; phone=true adds a reminder alert in 'Claude alerts' (iPhone/Watch); imessage=true texts \(selfTargetText) by iMessage, falling back to SMS if iMessage fails. This is the way to text the user; it can't message anyone else. With send_at it is scheduled instead: a timed alert in 'Claude alerts' rings on iPhone/Watch at that time through iCloud, even if the Mac is asleep (texts and banners can't be scheduled).",
          properties: [
             "title": prop("string"),
             "message": prop("string"),
             "sound": prop("boolean", "default true"),
             "phone": prop("boolean", "iPhone alert via Reminders, default false"),
             "imessage": prop("boolean", "text to \(selfTargetText); default false"),
+            "send_at": prop("string", "YYYY-MM-DDTHH:mm to schedule a phone alert for later instead of notifying now"),
          ], required: ["title", "message"], kind: .write) { a in
         let title = try a.req("title")
         let message = try a.req("message")
         var result: [String: Any] = [:]
+
+        if let raw = a.str("send_at") {
+            guard let at = parseDate(raw), !isDateOnly(raw) else { throw ToolError("Invalid send_at: \(raw). Use YYYY-MM-DDTHH:mm") }
+            if at <= Date() { throw ToolError("send_at is in the past: \(raw)") }
+            try ensureEventKitAccess(.reminder)
+            let r = EKReminder(eventStore: ekStore)
+            r.title = "\(title): \(message)"
+            r.calendar = try alertList()
+            r.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at)
+            r.addAlarm(EKAlarm(absoluteDate: at))
+            try ekStore.save(r, commit: true)
+            audit("notify", "\(title) | scheduled \(outFmt.string(from: at)) in '\(alertListName)'")
+            return ["scheduled": outFmt.string(from: at), "list": alertListName, "id": r.calendarItemIdentifier,
+                    "note": "rings on iPhone/Watch via Reminders; no text or Mac banner is sent"] as [String: Any]
+        }
 
         do {
             _ = try appleScript(asNotify, [title, message, (a.bool("sound") ?? true) ? "Glass" : ""])
